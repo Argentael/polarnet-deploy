@@ -28,7 +28,7 @@ for action in --pair --attach; do
 done
 if command -v script >/dev/null && [[ $(uname) == Linux ]]; then
     for option in 6 07; do
-        output=$(printf '%s\ninvalid\n' "$option" | script -qec 'bash install.sh' /dev/null || :)
+        output=$(printf '%s\ninvalid\n\0040\n' "$option" | timeout 5 script -qec 'bash install.sh' /dev/null || :)
         grep -q 'MAIN MENU' <<< "$output"
         grep -q 'PANEL SETUP' <<< "$output"
         grep -q 'Expected https' <<< "$output"

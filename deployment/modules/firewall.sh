@@ -1,11 +1,17 @@
 rules(){
-    "$1" "$ADMIN_IP" "$SSH_PORT" 'POLARNET SSH'
-    "$1" "$PANEL_IP" "$NODE_PORT" 'POLARNET Panel API'
-    "$1" "$VPN_SOURCE" "$VPN_PORT" "POLARNET $PROFILE_NAME"
+    local callback=$1 rows port source comment
+    local -a entries=(
+        "$SSH_PORT $ADMIN_IP POLARNET SSH"
+        "$NODE_PORT $PANEL_IP POLARNET Panel API"
+        "$VPN_PORT $VPN_SOURCE POLARNET $PROFILE_NAME"
+    )
     if [[ -n ${SITE_DOMAIN:-} ]]; then
-        "$1" any 80 'POLARNET Caddy HTTP'
-        "$1" any "$LOCAL_PORT" 'POLARNET RU Local'
+        entries+=("80 any POLARNET Caddy HTTP" "$LOCAL_PORT any POLARNET RU Local")
     fi
+    rows=$(printf '%s\n' "${entries[@]}" | sort -n -k1,1) || return 1
+    while read -r port source comment; do
+        "$callback" "$source" "$port" "$comment" </dev/null || return 1
+    done <<< "$rows"
 }
 show_rule(){ printf '  %-10s %-17s %s\n' "$2/tcp" "$1" "$3"; }
 preview_firewall(){

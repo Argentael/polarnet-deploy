@@ -33,6 +33,7 @@ grep -q '^allow from 192.0.2.11 to any port 443 proto tcp comment POLARNET EU Ex
 echo 'System tests passed'
 (
     source <(declare -f upgrade_system | sed '/EUID/d; /source \/etc\/os-release/d; /VERSION_ID/d; s|/run/reboot-required|/nonexistent-polarnet-test|')
+    checkpoint=$tmp/state
     apt-get(){ echo "$*"; }
     ok(){ :; }
     hint(){ :; }
@@ -44,3 +45,7 @@ echo 'System tests passed'
     grep -q ' update$' <<< "$actions"
     ! grep -q ' install ' <<< "$actions" || exit 1
 )
+SSH_PORT=22222 NODE_PORT=2222 VPN_PORT=443 LOCAL_PORT=8443 SITE_DOMAIN=test.example.org
+VPN_SOURCE=any PROFILE_NAME="RU Bridge"
+ports=$(rules allow_rule | awk '{print $7}' | paste -sd,)
+[[ $ports == 80,443,2222,8443,22222 ]]

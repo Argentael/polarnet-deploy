@@ -46,12 +46,14 @@ upgrade_system(){
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Update::Error-Mode=any update
     apt-get -o Dpkg::Options::=--force-confold upgrade -y
+    install -d -m 700 "$checkpoint"
+    touch "$checkpoint/ubuntu-updated"
     ok 'Ubuntu packages updated'
     if [[ -e /run/reboot-required ]]; then
         alert 'Reboot required. Reconnect before installing the node.'
         exit 2
     fi
-    hint 'For a new node, run bash install.sh and choose 2.'
+    hint 'Next step for a new node: [2] Install node services.'
 }
 prepare_system(){
     export DEBIAN_FRONTEND=noninteractive

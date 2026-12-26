@@ -74,3 +74,20 @@ panel_call(){
 MOCK
 bash install.sh --apply <<< "${inputs}"$'y\ny\nexpired\ny\nrenewed\n6' > out
 grep -q 'RENEWED pair' out
+if command -v script >/dev/null && [[ $(uname) == Linux ]]; then
+    sed -i 's|^readonly checkpoint=.*|readonly checkpoint="$ROOT/state"|' install.sh
+    cat >>deployment/modules/system.sh <<'MOCK'
+upgrade_system(){
+    ask 'Upgrade?' || return 0
+    mkdir -p "$checkpoint"
+    touch "$checkpoint/ubuntu-updated"
+}
+check_existing(){ false; echo UNREACHABLE; }
+MOCK
+    printf '1\nn\n1\ny\n4\n2\n%sy\nn\n0\n' "$inputs" | NO_COLOR=1 timeout 6 script -qec 'bash install.sh' /dev/null > transcript
+    [[ $(grep -c 'MAIN MENU' transcript) == 5 ]]
+    [[ $(grep -c 'Update Ubuntu packages  ✓' transcript) == 3 ]]
+    grep -q 'Install node services  ✓' transcript
+    grep -q 'Run diagnostics  ✓' transcript
+    ! grep -q UNREACHABLE transcript || exit 1
+fi

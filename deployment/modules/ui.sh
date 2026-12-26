@@ -77,6 +77,24 @@ readonly -a menu_titles=(
     'Connect RU Bridge to a new EU Exit'
     'Connect RU Bridge to an existing EU Exit'
 )
+mark_done(){
+    if [[ -n ${session_dir:-} ]]; then
+        touch "$session_dir/$1"
+    fi
+}
+menu_status(){
+    local number=$1
+    if [[ $number == 1 && -f ${checkpoint:-/var/lib/polarnet-installer}/ubuntu-updated ]]; then
+        printf '  %s✓%s' "$green" "$reset"
+    elif [[ $number == 2 && -f /opt/remnanode/compose.yaml && -f /opt/remnanode/.env &&
+            ! -f ${checkpoint:-/var/lib/polarnet-installer}/plan ]]; then
+        printf '  %s✓%s' "$green" "$reset"
+    elif [[ $number == 3 && -s ${checkpoint:-/var/lib/polarnet-installer}/plan ]]; then
+        printf '  %s[Pending]%s' "$purple" "$reset"
+    elif [[ -n ${session_dir:-} && -f $session_dir/$number ]]; then
+        printf '  %s✓%s' "$green" "$reset"
+    fi
+}
 show_actions(){
     local i
     for i in "${!menu_actions[@]}"; do
@@ -87,7 +105,7 @@ show_actions(){
             5) section '03' 'REMNAWAVE PANEL' ;;
         esac
         printf '  %s[%d]%s  %s' "$cyan" "$i" "$reset" "${menu_titles[i]}"
-        if [[ ${1:-} == help ]]; then printf '  (%s)' "${menu_actions[i]}"; fi
+        if [[ ${1:-} == help ]]; then printf '  (%s)' "${menu_actions[i]}"; else menu_status "$i"; fi
         printf '\n'
         if [[ $i == 2 ]]; then
             hint '     Docker + Compose · Remnawave Node · BBR + FQ'
@@ -100,6 +118,9 @@ show_actions(){
 main_menu(){
     banner 'MAIN MENU'
     show_actions
+    if [[ -f /run/reboot-required ]]; then
+        alert 'Ubuntu requires a reboot before node installation.'
+    fi
     while read -rp '  Select action > ' choice; do
         if [[ ! $choice =~ ^0?[0-7]$ ]]; then
             alert 'Choose 0..7'
