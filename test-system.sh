@@ -49,3 +49,25 @@ SSH_PORT=22222 NODE_PORT=2222 VPN_PORT=443 LOCAL_PORT=8443 SITE_DOMAIN=test.exam
 VPN_SOURCE=any PROFILE_NAME="RU Bridge"
 ports=$(rules allow_rule | awk '{print $7}' | paste -sd,)
 [[ $ports == 80,443,2222,8443,22222 ]]
+(
+    checkpoint=$tmp/state
+    source <(declare -f upgrade_system | sed '/EUID/d; /source \/etc\/os-release/d; /VERSION_ID/d; s|/run/reboot-required|"$tmp/reboot-needed"|g')
+    apt-get(){ :; }
+    systemctl(){ echo "$*" >>"$tmp/reboot-calls"; }
+    ask(){ local answer; read -r answer && [[ $answer == y ]]; }
+    ok(){ :; }
+    hint(){ :; }
+    alert(){ :; }
+    (upgrade_system <<< $'y\ny')
+    [[ ! -e $tmp/reboot-calls ]]
+    touch "$tmp/reboot-needed"
+    rc=0
+    (upgrade_system <<< $'y\nn') || rc=$?
+    [[ $rc == 2 && ! -e $tmp/reboot-calls ]]
+    (upgrade_system <<< $'y\ny')
+    [[ $(cat "$tmp/reboot-calls") == reboot ]]
+    echo pending > "$checkpoint/plan"
+    rc=0
+    (upgrade_system <<< $'y\ny') || rc=$?
+    [[ $rc == 2 && $(wc -l < "$tmp/reboot-calls") == 1 ]]
+)

@@ -6,7 +6,7 @@ fi
 set +x
 set -Eeuo pipefail
 export LC_ALL=C
-readonly POLARNET_VERSION=0.7.7
+readonly POLARNET_VERSION=0.7.8
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 ask(){
     local answer
@@ -26,7 +26,7 @@ for module in ui caddy input system network docker ssh firewall fail2ban remnano
 done
 readonly checkpoint=/var/lib/polarnet-installer
 resume=no
-[[ $# -le 1 ]] || die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach or --resume'
+[[ $# -le 1 ]] || die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach, --repair or --resume'
 apply=no
 session_dir=
 run_action(){
@@ -49,10 +49,16 @@ run_action(){
             exit 0 ;;
         --register) apply=yes; banner "NODE REGISTRATION"; register_existing; mark_done 5; exit 0 ;;
         --check) check_existing; mark_done 4; exit 0 ;;
+        --repair)
+            apply=yes
+            resume=yes
+            banner 'EMERGENCY RECOVERY'
+            repair_site
+            exit 0 ;;
         --resume) apply=yes; resume=yes ;;
         --apply) apply=yes ;;
         --dry-run) apply=no ;;
-        *) die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach or --resume' ;;
+        *) die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach, --repair or --resume' ;;
     esac
     if [[ $resume == yes ]]; then
         banner 'RESUME'

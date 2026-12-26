@@ -66,7 +66,7 @@ run_step(){
     ok "$2 complete"
 }
 
-readonly -a menu_actions=(exit --upgrade --apply --resume --check --register --pair --attach)
+readonly -a menu_actions=(exit --upgrade --apply --resume --check --register --pair --attach --repair)
 readonly -a menu_titles=(
     'Exit'
     'Update Ubuntu packages'
@@ -76,6 +76,7 @@ readonly -a menu_titles=(
     'Register with a profile configured for this node'
     'Connect RU Bridge to a new EU Exit'
     'Connect RU Bridge to an existing EU Exit'
+    'Repair pending RU installation · Change domain'
 )
 mark_done(){
     if [[ -n ${session_dir:-} ]]; then
@@ -103,6 +104,7 @@ show_actions(){
             1) section '01' 'SERVER SETUP' ;;
             3) section '02' 'RECOVERY & DIAGNOSTICS' ;;
             5) section '03' 'REMNAWAVE PANEL' ;;
+            8) section '04' 'EMERGENCY RECOVERY' ;;
         esac
         printf '  %s[%d]%s  %s' "$cyan" "$i" "$reset" "${menu_titles[i]}"
         if [[ ${1:-} == help ]]; then printf '  (%s)' "${menu_actions[i]}"; else menu_status "$i"; fi
@@ -122,8 +124,8 @@ main_menu(){
         alert 'Ubuntu requires a reboot before node installation.'
     fi
     while read -rp '  Select action > ' choice; do
-        if [[ ! $choice =~ ^0?[0-7]$ ]]; then
-            alert 'Choose 0..7'
+        if [[ ! $choice =~ ^0?[0-8]$ ]]; then
+            alert 'Choose 0..8'
             continue
         fi
         choice=${menu_actions[10#$choice]}

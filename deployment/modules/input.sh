@@ -8,6 +8,19 @@ ipv4(){
     done
     (( parts[0] > 0 && parts[0] < 224 && parts[0] != 127 ))
 }
+resolve_source(){
+    local domain=${1%.} records
+    domain=${domain,,}
+    valid_domain "$domain" || return 1
+    command -v getent >/dev/null || { alert 'Use IPv4 here. Domain lookup requires getent.'; return 1; }
+    records=$(getent ahostsv4 "$domain" | awk '{print $1}' | sort -u) || records=
+    if [[ -z $records || $records == *$'\n'* ]] || ! ipv4 "$records"; then
+        alert "Expected one usable IPv4 for $domain. Check DNS or enter the IP."
+        return 1
+    fi
+    REPLY=$records
+    hint "$domain -> $REPLY (fixed UFW address)"
+}
 prompt(){
     local kind=$1 label=$2 default=${3:-}
     while :; do
@@ -18,8 +31,15 @@ prompt(){
         REPLY=${REPLY:-$default}
         case $kind in
             domain) REPLY=${REPLY%$'\r'}; REPLY=${REPLY%.}; REPLY=${REPLY,,}; if valid_domain "$REPLY"; then return; fi ;;
-            ip) if ipv4 "$REPLY"; then return; fi ;;
-            admin) if [[ $REPLY == any ]] || ipv4 "$REPLY"; then return; fi ;;
+            ip|admin)
+                if [[ $kind == admin && $REPLY == any ]]; then return 0; fi
+                if ipv4 "$REPLY" || resolve_source "$REPLY"; then
+                    if [[ $kind == admin && -n ${CURRENT_IP:-} && $REPLY != "$CURRENT_IP" ]]; then
+                        alert "SSH source must match this session ($CURRENT_IP)."
+                        continue
+                    fi
+                    return 0
+                fi ;;
             port) if [[ $REPLY =~ ^[1-9][0-9]{0,4}$ ]] && ((REPLY<=65535)); then return; fi ;;
         esac
         alert "Invalid $kind. Try again."
@@ -41,11 +61,11 @@ collect_input(){
     done
     section '02 / 03' "SERVER CONFIGURATION  /  $PROFILE_NAME"
     hint 'Enter accepts the value in brackets.'
-    hint 'SSH: Enter allows any source. Type your IPv4 to restrict.'
+    hint 'SSH: Enter allows any source. Use your IPv4 or domain to restrict.'
     echo
     prompt port 'Current SSH port' "${CURRENT_PORT:-22}"; SSH_PORT=$REPLY
-    prompt admin 'SSH source IPv4 or any' "any"; ADMIN_IP=$REPLY
-    prompt ip 'Panel source IPv4'; PANEL_IP=$REPLY
+    prompt admin 'SSH IP / domain / any' "any"; ADMIN_IP=$REPLY
+    prompt ip 'Panel IP or domain'; PANEL_IP=$REPLY
     if [[ $choice == 1 ]]; then
         hint 'Self-steal: point the domain A record here. Reserve TCP 80 and local 9443.'
         prompt domain 'Bridge domain'; SITE_DOMAIN=$REPLY
@@ -71,6 +91,6 @@ collect_input(){
             alert 'LOCAL port conflicts with another service.'
         done
     fi
-    if [[ $VPN_SOURCE == bridge ]]; then prompt ip 'Bridge source IPv4'; VPN_SOURCE=$REPLY; fi
+    if [[ $VPN_SOURCE == bridge ]]; then prompt ip 'Bridge IP or domain'; VPN_SOURCE=$REPLY; fi
     if ask '  Allow node plugins to manage host networking (NET_ADMIN)?'; then plugins=yes; fi
 }

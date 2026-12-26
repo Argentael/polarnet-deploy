@@ -38,11 +38,11 @@ help=$(bash install.sh --help </dev/null)
 grep -q -- '--dry-run' <<< "$help"
 POLARNET_VERSION=test
 source deployment/modules/ui.sh
-for entry in 1:--upgrade 2:--apply 3:--resume 4:--check 5:--register 6:--pair 7:--attach; do
+for entry in 1:--upgrade 2:--apply 3:--resume 4:--check 5:--register 6:--pair 7:--attach 8:--repair; do
     main_menu <<< "0${entry%:*}" >/dev/null
     [[ $choice == "${entry#*:}" ]]
 done
-main_menu <<< $'8\n7' >/dev/null 2>&1
+main_menu <<< $'9\n7' >/dev/null 2>&1
 [[ $choice == --attach ]]
 echo 'Menu tests passed'
 padded=$(printf '01\n\n\n192.0.2.10\nru02.example.com.\n\n\n\n' | bash install.sh)

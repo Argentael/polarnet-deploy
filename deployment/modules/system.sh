@@ -14,6 +14,7 @@ preflight(){
     [[ $ID == ubuntu && $VERSION_ID == 24.04 && -d /run/systemd/system ]] || die 'Requires Ubuntu 24.04 with systemd'
     read -r CURRENT_IP _ _ CURRENT_PORT <<< "${SSH_CONNECTION:-}"
     ipv4 "$CURRENT_IP" || die 'Use an IPv4 SSH session with SSH_CONNECTION preserved'
+    [[ ! -d $checkpoint/repair ]] || die "Interrupted domain switch. Choose [8] to finish."
     if [[ $resume == yes && -f $checkpoint/deploy.sha256 && -f $checkpoint/confirmed && -d /opt/remnanode ]]; then
         [[ ! -e /run/reboot-required ]] || die 'Reboot first'
         check_deployment
@@ -41,8 +42,14 @@ upgrade_system(){
     source /etc/os-release
     [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || die 'Requires Ubuntu 24.04'
     hint 'Refresh package lists and upgrade installed packages.'
-    hint 'Services may restart. Reboot manually if requested.'
+    hint 'Services may restart. A reboot disconnects SSH.'
     ask '  Upgrade Ubuntu packages?' || return 0
+    local reboot_after=no
+    if [[ -s $checkpoint/plan && ! -f $checkpoint/confirmed ]]; then
+        alert 'Unconfirmed firewall. Automatic reboot unavailable.'
+    elif ask '  Reboot automatically if Ubuntu requires it? SSH will disconnect.'; then
+        reboot_after=yes
+    fi
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Update::Error-Mode=any update
     apt-get -o Dpkg::Options::=--force-confold upgrade -y
@@ -50,6 +57,11 @@ upgrade_system(){
     touch "$checkpoint/ubuntu-updated"
     ok 'Ubuntu packages updated'
     if [[ -e /run/reboot-required ]]; then
+        if [[ $reboot_after == yes && ( ! -s $checkpoint/plan || -f $checkpoint/confirmed ) ]]; then
+            hint 'Rebooting. Reconnect via SSH and run bash install.sh.'
+            systemctl reboot
+            exit 0
+        fi
         alert 'Reboot required. Reconnect before installing the node.'
         exit 2
     fi
