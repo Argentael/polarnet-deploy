@@ -6,7 +6,7 @@ fi
 set +x
 set -Eeuo pipefail
 export LC_ALL=C
-readonly POLARNET_VERSION=0.7.8
+readonly POLARNET_VERSION=0.7.9
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 ask(){
     local answer
@@ -26,7 +26,7 @@ for module in ui caddy input system network docker ssh firewall fail2ban remnano
 done
 readonly checkpoint=/var/lib/polarnet-installer
 resume=no
-[[ $# -le 1 ]] || die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach, --repair or --resume'
+[[ $# -le 1 ]] || die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach or --resume'
 apply=no
 session_dir=
 run_action(){
@@ -48,17 +48,11 @@ run_action(){
             unset panel_token
             exit 0 ;;
         --register) apply=yes; banner "NODE REGISTRATION"; register_existing; mark_done 5; exit 0 ;;
-        --check) check_existing; mark_done 4; exit 0 ;;
-        --repair)
-            apply=yes
-            resume=yes
-            banner 'EMERGENCY RECOVERY'
-            repair_site
-            exit 0 ;;
+        --check) check_existing; exit 0 ;;
         --resume) apply=yes; resume=yes ;;
         --apply) apply=yes ;;
         --dry-run) apply=no ;;
-        *) die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach, --repair or --resume' ;;
+        *) die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach or --resume' ;;
     esac
     if [[ $resume == yes ]]; then
         banner 'RESUME'
@@ -82,21 +76,33 @@ run_action(){
     fi
 
     if [[ $resume == no ]]; then collect_input; fi
-    if [[ $apply == yes && -n $SITE_DOMAIN ]]; then
-        if [[ $resume != yes || ! -f $checkpoint/deploy.sha256 || ! -d /opt/remnanode ]]; then
-            check_site
+    while :; do
+        if [[ $apply == yes && -n $SITE_DOMAIN ]]; then
+            if [[ $resume != yes || ! -f $checkpoint/deploy.sha256 || ! -d /opt/remnanode ]]; then
+                check_site
+            fi
         fi
-    fi
-    section '03 / 03' "REVIEW  /  $PROFILE_NAME"
-    preview_firewall
-    hint "Node plugins (NET_ADMIN): $plugins"
-    if [[ -n $SITE_DOMAIN ]]; then site_preview; fi
-    if [[ $apply == no ]]; then
-        ok 'Preview complete. No system changes made.'
-        exit 0
-    fi
-    if [[ $resume == yes && -f $checkpoint/deploy.sha256 && -d /opt/remnanode ]]; then check_ssh deployed; else check_ssh; fi
-    ask '  Deploy this profile with the firewall rules above?' || exit 0
+        section '03 / 03' "REVIEW  /  $PROFILE_NAME"
+        preview_firewall
+        hint "Node plugins (NET_ADMIN): $plugins"
+        if [[ -n $SITE_DOMAIN ]]; then site_preview; fi
+        if [[ $apply == no ]]; then
+            ok 'Preview complete. No system changes made.'
+            exit 0
+        fi
+        if [[ $resume == yes && -f $checkpoint/deploy.sha256 && -d /opt/remnanode ]]; then check_ssh deployed; else check_ssh; fi
+        if [[ $resume == yes ]]; then
+            ask '  Deploy this profile with the firewall rules above?' || exit 0
+            break
+        fi
+        read -rp '  Deploy with these firewall rules? [y/N/b] ' answer || exit 0
+        case ${answer,,} in
+            y|yes) break ;;
+            b|back) collect_input 8 ;;
+            n|no|q|"") exit 0 ;;
+            *) alert 'Enter y, n or b.' ;;
+        esac
+    done
     if [[ $resume == yes && -f $checkpoint/deploy.sha256 && -d /opt/remnanode ]]; then
         verify_plan
         check_deployment
@@ -104,7 +110,7 @@ run_action(){
         start_node
         diagnostics
         clear_plan
-        mark_done 2; mark_done 3; mark_done 4
+        mark_done 2
         hint 'Deployment recovered. Use menu 5, 6 or 7 for panel setup.'
         exit 0
     fi
@@ -131,8 +137,7 @@ run_action(){
     run_step 06 'Remnawave Node' deploy_node
     run_step 07 'Local diagnostics' diagnostics
     clear_plan
-    mark_done 2; mark_done 4
-    if [[ $resume == yes ]]; then mark_done 3; fi
+    mark_done 2
     if [[ $auto_panel == yes ]]; then
         section 'PANEL' 'NEXT STEP'
         hint '[5] Register now using a profile already configured for this node'

@@ -88,6 +88,8 @@ MOCK
     [[ $(grep -c 'MAIN MENU' transcript) == 5 ]]
     [[ $(grep -c 'Update Ubuntu packages  ✓' transcript) == 3 ]]
     grep -q 'Install node services  ✓' transcript
-    grep -q 'Run diagnostics  ✓' transcript
+    ! grep -Eq '(Run diagnostics|Resume interrupted installation)  ✓' transcript || exit 1
     ! grep -q UNREACHABLE transcript || exit 1
 fi
+bash install.sh --apply <<< "${inputs}"$'b\nb\n8555\nn\ny\nn' > out
+[[ $(grep -c ^REVIEW_RULES out) == 2 && $(grep -c ^FIREWALL out) == 1 ]]

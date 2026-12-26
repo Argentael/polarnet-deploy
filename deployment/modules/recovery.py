@@ -82,6 +82,14 @@ class Journal:
         self.data["pending"] = key
         self.save()
         response = api.request(route, body, **({"patch": True} if patch else {}))
+        if route == "config-profiles" and (not isinstance(response, dict) or not response.get("uuid")):
+            # One read after an ambiguous response. Never repeat the POST automatically.
+            rows = api.request(route)["configProfiles"]
+            matches = [r for r in rows if r["name"] == body["name"] and same_object(route, r, body)]
+            require(len(matches) == 1, "Profile creation unconfirmed. Keep pending.json and check Panel.")
+            response = matches[0]
+        require(isinstance(response, dict) and response.get("uuid"),
+                "No UUID returned for " + safe(route) + ". Keep pending.json and check Panel.")
         uid = str(UUID(response["uuid"]))
         require(not patch or uid == body["uuid"], "Unexpected node ID")
         done[key] = uid
@@ -90,20 +98,24 @@ class Journal:
         return uid
 
 
+def linked_ids(items):
+    return {str(UUID(item["uuid"] if isinstance(item, dict) else item)) for item in items}
+
+
 def same_object(route, row, body):
     if route == "users":
         return (row["username"] == body["username"] and row["vlessUuid"] == body["vlessUuid"]
                 and row["status"] == "ACTIVE" and row["trafficLimitBytes"] == body["trafficLimitBytes"]
                 and row["expireAt"] == body["expireAt"]
-                and {i["uuid"] for i in row["activeInternalSquads"]} == set(body["activeInternalSquads"]))
+                and linked_ids(row["activeInternalSquads"]) == set(body["activeInternalSquads"]))
     if route == "internal-squads":
-        return row["name"] == body["name"] and {i["uuid"] for i in row["inbounds"]} == set(body["inbounds"])
+        return row["name"] == body["name"] and linked_ids(row["inbounds"]) == set(body["inbounds"])
     if route == "nodes":
         a, b = row["configProfile"], body["configProfile"]
         return (not row.get("isDisabled") and row["address"] == body["address"]
                 and all(row.get(k) == body[k] for k in ("name", "port", "countryCode") if k in body)
                 and a["activeConfigProfileUuid"] == b["activeConfigProfileUuid"]
-                and {i["uuid"] for i in a["activeInbounds"]} == set(b["activeInbounds"]))
+                and linked_ids(a["activeInbounds"]) == set(b["activeInbounds"]))
     if route == "hosts":
         return (all(row.get(k) == body[k] for k in ("address", "port", "remark", "sni", "nodes"))
                 and row.get("xrayJsonTemplateUuid") == body.get("xrayJsonTemplateUuid")

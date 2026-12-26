@@ -303,6 +303,62 @@ class PairTest(unittest.TestCase):
                 self.assertEqual(link["settings"]["id"], user["vlessUuid"])
                 self.assertEqual(user["username"], "bridge-ru-02")
 
+    def test_attach_recover_and_edit_before_hosts(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        api = Fake()
+        api.host, api.port = "example.org", 443
+        ru, eu, _ = pair.build(*(p["config"] for p in api.profiles),
+                               "ru01.example.org", "it01.example.org", "01")
+        for p, cfg in zip(api.profiles, (ru, eu)):
+            p.update(config=cfg, inbounds=cfg["inbounds"], uuid=str(uuid4()))
+        pid, node, template = api.profiles[1]["uuid"], str(uuid4()), str(uuid4())
+        row = dict(uuid=str(uuid4()), profileUuid=pid, tag="EU-IN-01")
+        selected = dict(uuid=node, name="IT-01", countryCode="IT", address="it01.example.org",
+                        isConnected=True, configProfile=dict(activeConfigProfileUuid=pid, activeInbounds=[row]))
+        api.rows["nodes/" + node] = selected
+        api.rows[f"config-profiles/{pid}/inbounds"] = dict(inbounds=[row])
+        original = api.request
+        records = {}
+        def request(route, payload=None):
+            if route == "nodes" and payload is None:
+                return [selected]
+            if route == "subscription-templates":
+                return dict(templates=[dict(templateType="XRAY_JSON", uuid=template, name="Russia")])
+            if route.startswith("users/by-username/"):
+                return records.get("users")
+            if route == "internal-squads" and payload is None:
+                return dict(internalSquads=[records[route]] if route in records else [])
+            if route in ("internal-squads", "users"):
+                api.writes.append((route, payload))
+                records[route] = dict(payload, uuid=str(uuid4()), status="ACTIVE")
+                return records[route]
+            if route == "config-profiles" and payload:
+                original(route, payload)
+                raise TimeoutError
+            if route.endswith("/inbounds") and route != f"config-profiles/{pid}/inbounds":
+                return {}
+            return original(route, payload)
+        api.request = request
+        answers = ["ru03.example.org", "02", "1", "", "1", "", "", "", "", "", "1", "0",
+                   "y", "365", "b", "360", "y", "443,8443", "443"]
+        with TemporaryDirectory() as tmp, patch.object(pair, "local_rules", return_value={}), patch.object(
+                pair, "resolve", side_effect=lambda d: d[:2]), patch.object(
+                panel, "resolve", side_effect=lambda d: d[:2]), redirect_stdout(StringIO()):
+            path = Path(tmp) / "pending.json"
+            with pair.Journal(path) as journal, self.assertRaises(TimeoutError), patch(
+                    "builtins.input", side_effect=answers):
+                pair.provision(api, True, journal)
+            with pair.Journal(path) as journal, patch("builtins.input", side_effect=[
+                    "e", "0", "1", "y", "443,8443", "443"]):
+                pair.provision(api, True, journal)
+            self.assertFalse(path.exists())
+        self.assertEqual([k for k, v in api.writes],
+                         ["config-profiles", "internal-squads", "users", "nodes", "hosts", "hosts"])
+        self.assertNotIn("xrayJsonTemplateUuid", api.writes[-2][1])
+        self.assertEqual(api.writes[-1][1]["xrayJsonTemplateUuid"], template)
+        self.assertEqual(records["internal-squads"]["inbounds"], [row["uuid"]])
+
     def test_existing_exit_service(self):
         node, profile, inbound_id = [str(uuid4()) for _ in range(3)]
         row = dict(uuid=inbound_id, profileUuid=profile, tag="EU-IN-01")

@@ -14,7 +14,7 @@ preflight(){
     [[ $ID == ubuntu && $VERSION_ID == 24.04 && -d /run/systemd/system ]] || die 'Requires Ubuntu 24.04 with systemd'
     read -r CURRENT_IP _ _ CURRENT_PORT <<< "${SSH_CONNECTION:-}"
     ipv4 "$CURRENT_IP" || die 'Use an IPv4 SSH session with SSH_CONNECTION preserved'
-    [[ ! -d $checkpoint/repair ]] || die "Interrupted domain switch. Choose [8] to finish."
+    [[ ! -d $checkpoint/repair ]] || die "Interrupted domain switch. Inspect the saved repair directory before continuing."
     if [[ $resume == yes && -f $checkpoint/deploy.sha256 && -f $checkpoint/confirmed && -d /opt/remnanode ]]; then
         [[ ! -e /run/reboot-required ]] || die 'Reboot first'
         check_deployment

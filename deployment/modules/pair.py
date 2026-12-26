@@ -18,9 +18,9 @@ from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone
 
 if __package__:
-    from .panel import Problem, domain_input, field, number, require, resolve, safe, select, yes
+    from .panel import Problem, domain_input, field, number, require, resolve, safe, select, yes, wizard, ask, remember
 else:
-    from panel import Problem, domain_input, field, number, require, resolve, safe, select, yes
+    from panel import Problem, domain_input, field, number, require, resolve, safe, select, yes, wizard, ask, remember
 
 
 def keys():
@@ -230,7 +230,11 @@ def choose_templates(api, hosts):
     for host, role in zip(hosts, ("TRANSIT", "LOCAL")):
         matches = [i for i, t in enumerate(items, 1) if t["name"].casefold() == "russia"]
         default = matches[0] if role == "LOCAL" and len(matches) == 1 else 0
-        n = number(f"{role} / {safe(host['remark'])} template", str(default), 0, len(items)) if items else 0
+        selection = tuple(t["uuid"] for t in items)
+        label = f"{role} / {safe(host['remark'])} template"
+        n = field(label, str(default), int, lambda v: 0 <= v <= len(items),
+                  f"Choose 0..{len(items)}", choices=selection) if items else 0
+        host.pop("xrayJsonTemplateUuid", None)
         if n:
             host["xrayJsonTemplateUuid"] = str(UUID(items[n-1]["uuid"]))
     return {t["uuid"]: safe(t["name"]) for t in items}
@@ -436,11 +440,45 @@ def confirm_firewall(nodes, endpoints, exit_port, dns=None):
             continue
         label = ", ".join(roles)
         while True:
-            raw = input(f"  {domain} / {label} TCP ports from ufw status (comma separated, q cancels) > ").strip()
+            prompt = f"{domain} / {label} TCP ports from ufw status (comma separated, q cancels)"
+            raw = ask(prompt)
             require(raw.lower() != "q", "Cancelled before writing")
             if [v.strip() for v in raw.split(",")] == list(map(str, expected)):
+                remember(prompt, "", raw)
                 break
             print(f"  Expected {expected}. Check the remote firewall or cancel with q.")
+
+
+def new_plan(api, attach, journal):
+    plan = prepare(api, attach)
+    if journal:
+        confirm_firewall(plan[1], plan[3], plan[6], plan[5])
+    return plan
+
+
+def resume_plan(api, data):
+    plan = copy.deepcopy(data["plan"])
+    keys = [*data["done"], data.get("pending", "")]
+    editable = not any(k.startswith("hosts/") for k in keys)
+    labels = {}
+    if editable:
+        labels = {t["uuid"]: safe(t["name"]) for t in api.request("subscription-templates")["templates"]
+                  if t["templateType"] == "XRAY_JSON"}
+    while editable:
+        for host in plan[2]:
+            tid = host.get("xrayJsonTemplateUuid")
+            print("  Host", safe(host["remark"]), "/", labels.get(tid, "Unknown" if tid else "Panel default"))
+        answer = field("Verify and continue? [y/N/e = edit templates]", "", str.lower,
+                       lambda a: a in ("y", "yes", "n", "no", "", "e"), "Choose y, n or e")
+        if answer == "e":
+            labels = choose_templates(api, plan[2])
+            continue
+        require(answer in ("y", "yes"), "Recovery paused")
+        break
+    if not editable:
+        require(yes("Verify saved objects and continue this setup?"), "Recovery paused")
+    confirm_firewall(plan[1], plan[3], plan[6], plan[5])
+    return plan
 
 
 def provision(api, attach=False, journal=None):
@@ -454,11 +492,11 @@ def provision(api, attach=False, journal=None):
         review_service(plan[7] if len(plan) > 7 else None)
         if plan[4]:
             print("  Includes replacement of RU profile:", safe(plan[4]["name"]))
-        require(yes("Verify saved objects and continue this setup?"), "Recovery paused")
+        plan = wizard(resume_plan, api, data)
     else:
         while True:
             try:
-                plan = prepare(api, attach)
+                plan = wizard(new_plan, api, attach, journal)
                 break
             except Problem as exc:
                 if str(exc).startswith("Cancelled") or not sys.stdin.isatty():
@@ -474,8 +512,10 @@ def provision(api, attach=False, journal=None):
         require(datetime.fromisoformat(service["user"]["expireAt"].replace("Z", "+00:00")) > datetime.now(timezone.utc),
                 "Service plan expired. Inspect Panel first.")
     if journal:
-        confirm_firewall(nodes, endpoints, exit_port, dns)
         require(all(resolve(d) == ip for d, ip in dns.items()), "DNS changed. Inspect Panel.")
+        if journal.data and plan != journal.data["plan"]:
+            journal.data["plan"] = plan
+            journal.save()
         if not journal.data:
             if reuse:
                 saved = {k: reuse[k] for k in ("uuid", "name", "address", "port", "countryCode")}
@@ -494,9 +534,17 @@ def provision(api, attach=False, journal=None):
         return str(UUID(api.request(route, body, **({"patch": True} if patch else {}))["uuid"]))
 
     for profile, node in zip(profiles, nodes):
-        print("  Creating", profile["name"], flush=True)
+        print("  Checking or creating profile", profile["name"], flush=True)
         pid = write("config-profiles", profile)
-        rows = api.request(f"config-profiles/{pid}/inbounds")["inbounds"]
+        print("  Checking profile inbounds:", profile["name"], flush=True)
+        result = api.request(f"config-profiles/{pid}/inbounds")
+        rows = result.get("inbounds") if isinstance(result, dict) else result
+        if not isinstance(rows, list) or not rows or any(
+                not isinstance(i, dict) or not {"uuid", "tag", "port", "profileUuid"} <= i.keys() for i in rows):
+            matches = [r for r in api.request("config-profiles")["configProfiles"] if r["uuid"] == pid]
+            require(len(matches) == 1 and same_object("config-profiles", matches[0], profile),
+                    "Cannot verify created profile. Keep pending.json and inspect Panel.")
+            rows = matches[0]["inbounds"]
         require({(i["tag"], i["port"]) for i in rows} ==
                 {(i["tag"], i["port"]) for i in profile["config"]["inbounds"]}
                 and all(i["profileUuid"] == pid for i in rows), "Unexpected created inbounds")
@@ -506,17 +554,20 @@ def provision(api, attach=False, journal=None):
             for host, (tag, _) in zip(hosts, endpoints):
                 host["inbound"] = dict(configProfileUuid=pid, configProfileInboundUuid=ids[tag])
     if service:
+        print("  Checking exit access", flush=True)
         if service["existing"]:
             inbound_id = exit_inbound_id(api, service["existing"])
             require(inbound_id == service["inbound"], "Existing EU inbound changed")
         else:
             inbound_id, = nodes[1]["configProfile"]["activeInbounds"]
         squad = dict(name=service["squad"], inbounds=[inbound_id])
+        print("  Checking or creating squad", squad["name"], flush=True)
         squad_id = write("internal-squads", squad)
         assigned = api.request("internal-squads")["internalSquads"]
         require(any(row["uuid"] == squad_id and same_object("internal-squads", row, squad) for row in assigned),
                 "Verify the dedicated squad before creating a user")
         user = dict(service["user"], activeInternalSquads=[squad_id])
+        print("  Checking or creating user", user["username"], flush=True)
         user_id = write("users", user)
         actual = api.request("users/by-username/" + user["username"])
         require(actual and actual["uuid"] == user_id and same_object("users", actual, user),

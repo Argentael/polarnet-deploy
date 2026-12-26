@@ -22,9 +22,55 @@ def require(condition, message):
         raise Problem(message)
 
 
-def ask(label, default=""):
+class Back(Exception):
+    pass
+
+
+_history = None
+
+
+def wizard(prepare, *args):
+    """Repeat only read-only planning, retaining validated answers before the edited step."""
+    global _history
+    print("  b = previous question, q = cancel before saving")
+    replay = []
+    try:
+        while True:
+            _history = ([], replay)
+            try:
+                return prepare(*args)
+            except Back:
+                answers, _ = _history
+                require(answers, "Cancelled before writing")
+                replay = answers[:-1]
+    finally:
+        _history = None
+
+
+def ask(label, default="", choices=None):
+    if _history is not None:
+        answers, replay = _history
+        key = (label, default, choices)
+        # Never replay approval for a write, even if only remote ports changed.
+        if label.startswith(("Create this node in Panel?", "Verify and continue?", "Verify saved objects")) or (
+                label.startswith("Create ") and "new objects" in label):
+            replay.clear()
+        if replay and replay[0][0] == key:
+            return replay.pop(0)[1]
+        replay.clear()
     suffix = f" [{default}]" if default else ""
-    return input(f"  {label}{suffix} > ").strip() or default
+    raw = input(f"  {label}{suffix} > ").strip()
+    if _history is not None:
+        if raw.lower() in ("b", "back"):
+            raise Back
+        if raw.lower() == "q":
+            raise Problem("Cancelled before writing")
+    return raw or default
+
+
+def remember(label, default, answer, choices=None):
+    if _history is not None:
+        _history[0].append(((label, default, choices), answer))
 
 
 def yes(label):
@@ -32,11 +78,13 @@ def yes(label):
                  lambda v: v in ("", "n", "no", "y", "yes"), "Enter y or n") in ("y", "yes")
 
 
-def field(label, default, parse, valid, message):
+def field(label, default, parse, valid, message, choices=None):
     while True:
         try:
-            value = parse(ask(label, default))
+            raw = ask(label, default, choices)
+            value = parse(raw)
             if valid(value):
+                remember(label, default, raw, choices)
                 return value
             print("  [!]", message)
         except Problem as exc:
@@ -128,7 +176,9 @@ def select(items, label, describe, multiple=False):
         print(f"  [{i:02d}] {safe(describe(item))}")
     while True:
         hint = " (e.g. 1,2 or 1-2)" if multiple and len(items) > 1 else ""
-        answer = ask("Select " + label + hint + f" [1-{len(items)}]")
+        prompt = "Select " + label + hint + f" [1-{len(items)}]"
+        choices = tuple(describe(item) for item in items)
+        answer = ask(prompt, choices=choices)
         indices = {}
         for part in re.split("[, ]+", answer):
             match = re.fullmatch(r"([0-9]{1,6})(?:-([0-9]{1,6}))?", part)
@@ -140,6 +190,7 @@ def select(items, label, describe, multiple=False):
             indices.update(dict.fromkeys(range(first - 1, last)))
         else:
             if multiple or len(indices) == 1:
+                remember(prompt, "", answer, choices)
                 return [items[i] for i in indices]
         print("  Select from the list. Ctrl+C cancels.")
 
@@ -216,7 +267,7 @@ def resolve(domain):
     return str(ipaddress.IPv4Address(ips.pop()))
 
 
-def enroll(api, site, port, ports):
+def registration_plan(api, site, port, ports):
     nodes = api.request("nodes")
     profiles = api.request("config-profiles")["configProfiles"]
     local = local_addresses()
@@ -277,6 +328,12 @@ def enroll(api, site, port, ports):
     if not yes("Create this node in Panel?"):
         raise Problem("Cancelled. Local installation retained.")
     duplicate(api.request("nodes"), body)
+    return body
+
+
+def enroll(api, site, port, ports):
+    body = wizard(registration_plan, api, site, port, ports)
+    name = body["name"]
     print("  Sending one create request. If interrupted, check Nodes before retrying.")
     node = api.request("nodes", body)
     uid = str(UUID(node["uuid"]))
@@ -325,8 +382,13 @@ if __name__ == "__main__":
         sys.exit("  [!] " + str(error))
     except (KeyboardInterrupt, EOFError):
         sys.exit("  Cancelled. Check Panel before retrying.")
-    except (KeyError, TypeError, AttributeError, IndexError):
-        sys.exit("  [!] Unexpected Panel or template fields. Check profile format and API version.")
+    except (KeyError, TypeError, AttributeError, IndexError) as error:
+        import traceback
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        key = error.args[0] if isinstance(error, KeyError) else None
+        detail = f" missing {key}" if key in ("uuid", "inbounds", "profileUuid", "activeInternalSquads",
+                                              "tag", "port", "configProfile", "internalSquads") else ""
+        sys.exit(f"  [!] {frame.name}:{frame.lineno} {type(error).__name__}{detail}. Check Panel before retrying.")
     except ValueError:
         sys.exit("  [!] Invalid number, address or UUID. Check input and template.")
     except (OSError, http.client.HTTPException):
