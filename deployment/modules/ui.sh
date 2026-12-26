@@ -34,7 +34,7 @@ LOGO
 installation_plan(){
     section 'PLAN' 'INSTALLATION PLAN'
     printf '  %sBefore profile selection%s\n' "$cyan" "$reset"
-    hint 'Ubuntu package index and optional system upgrade'
+    hint 'Refresh package lists and install node dependencies'
     hint 'Base tools: curl, wget, nano, jq, htop, sudo,'
     hint 'zip, unzip, GnuPG, certificates and system utilities'
     hint 'Stop here if Ubuntu requires a reboot.'
@@ -66,11 +66,12 @@ run_step(){
     ok "$2 complete"
 }
 
-readonly -a menu_actions=(exit --apply --resume --check --register --pair --attach)
+readonly -a menu_actions=(exit --upgrade --apply --resume --check --register --pair --attach)
 readonly -a menu_titles=(
     'Exit'
-    'Install on a fresh VPS'
-    'Resume installation'
+    'Update Ubuntu packages'
+    'Install node services'
+    'Resume interrupted installation'
     'Run diagnostics'
     'Register with a profile configured for this node'
     'Connect RU Bridge to a new EU Exit'
@@ -81,12 +82,17 @@ show_actions(){
     for i in "${!menu_actions[@]}"; do
         case $i in
             0) continue ;;
-            1) section '01' 'SERVER' ;;
-            4) section '02' 'REMNAWAVE PANEL' ;;
+            1) section '01' 'SERVER SETUP' ;;
+            3) section '02' 'RECOVERY & DIAGNOSTICS' ;;
+            5) section '03' 'REMNAWAVE PANEL' ;;
         esac
-        printf '  [%d]  %s' "$i" "${menu_titles[i]}"
+        printf '  %s[%d]%s  %s' "$cyan" "$i" "$reset" "${menu_titles[i]}"
         if [[ ${1:-} == help ]]; then printf '  (%s)' "${menu_actions[i]}"; fi
         printf '\n'
+        if [[ $i == 2 ]]; then
+            hint '     Docker + Compose · Remnawave Node · BBR + FQ'
+            hint '     Swap · UFW · Fail2ban · Caddy (RU only)'
+        fi
     done
     echo
     hint '[0]  Exit'
@@ -95,8 +101,8 @@ main_menu(){
     banner 'MAIN MENU'
     show_actions
     while read -rp '  Select action > ' choice; do
-        if [[ ! $choice =~ ^0?[0-6]$ ]]; then
-            alert 'Choose 0..6'
+        if [[ ! $choice =~ ^0?[0-7]$ ]]; then
+            alert 'Choose 0..7'
             continue
         fi
         choice=${menu_actions[10#$choice]}

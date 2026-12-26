@@ -6,7 +6,7 @@ fi
 set +x
 set -Eeuo pipefail
 export LC_ALL=C
-readonly POLARNET_VERSION=0.7.4
+readonly POLARNET_VERSION=0.7.5
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 ask(){
     local answer
@@ -26,7 +26,7 @@ for module in ui caddy input system network docker ssh firewall fail2ban remnano
 done
 readonly checkpoint=/var/lib/polarnet-installer
 resume=no
-[[ $# -le 1 ]] || die 'Use --dry-run, --apply, --check, --register, --pair, --attach or --resume'
+[[ $# -le 1 ]] || die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach or --resume'
 apply=no
 if [[ $# == 0 && -t 0 ]]; then
     main_menu
@@ -37,6 +37,10 @@ case ${1:---dry-run} in
         banner 'HELP'
         show_actions help
         hint 'bash install.sh --dry-run   Preview only, no system changes'
+        exit 0 ;;
+    --upgrade)
+        banner 'UBUNTU PACKAGES'
+        upgrade_system
         exit 0 ;;
     --pair|--attach)
         banner 'PANEL SETUP'
@@ -49,26 +53,34 @@ case ${1:---dry-run} in
     --resume) apply=yes; resume=yes ;;
     --apply) apply=yes ;;
     --dry-run) apply=no ;;
-    *) die 'Use --dry-run, --apply, --check, --register, --pair, --attach or --resume' ;;
+    *) die 'Use --upgrade, --dry-run, --apply, --check, --register, --pair, --attach or --resume' ;;
 esac
-banner
-installation_plan
+if [[ $resume == yes ]]; then
+    banner 'RESUME'
+else
+    banner
+    installation_plan
+fi
 if [[ $apply == yes ]]; then
     if [[ $resume == yes ]]; then
         preflight
         restore_plan
     else
         preflight
-        ask '  Start installation on this fresh VPS?' || exit 0
-        upgrade=no
-        if ask '  Upgrade Ubuntu packages first?'; then upgrade=yes; fi
-        section 'PREP' 'UBUNTU PACKAGES'
+        hint 'Use a dedicated VPS without existing containers or firewall rules.'
+        ask '  Install node services on this VPS?' || exit 0
+        section 'PREP' 'NODE DEPENDENCIES'
         prepare_system
         ok 'Packages ready'
     fi
 fi
 
 if [[ $resume == no ]]; then collect_input; fi
+if [[ $apply == yes && -n $SITE_DOMAIN ]]; then
+    if [[ $resume != yes || ! -f $checkpoint/deploy.sha256 || ! -d /opt/remnanode ]]; then
+        check_site
+    fi
+fi
 section '03 / 03' "REVIEW  /  $PROFILE_NAME"
 preview_firewall
 hint "Node plugins (NET_ADMIN): $plugins"
@@ -86,10 +98,9 @@ if [[ $resume == yes && -f $checkpoint/deploy.sha256 && -d /opt/remnanode ]]; th
     start_node
     diagnostics
     clear_plan
-    hint 'Deployment recovered. Use menu 4, 5 or 6 for panel setup.'
+    hint 'Deployment recovered. Use menu 5, 6 or 7 for panel setup.'
     exit 0
 fi
-if [[ -n $SITE_DOMAIN ]]; then check_site; fi
 if [[ $resume == no ]]; then
     run_step 01 'Swap configuration' configure_swap
     run_step 02 'Network tuning' configure_network
@@ -115,19 +126,19 @@ run_step 07 'Local diagnostics' diagnostics
 clear_plan
 if [[ $auto_panel == yes ]]; then
     section 'PANEL' 'NEXT STEP'
-    hint '[4] Register now using a profile already configured for this node'
-    hint '[5] Create a new RU + EU pair (both servers must be ready)'
+    hint '[5] Register now using a profile already configured for this node'
+    hint '[6] Create a new RU + EU pair (both servers must be ready)'
     if [[ -n $SITE_DOMAIN ]]; then
-        hint '[6] Connect this bridge to an existing EU Exit using a template'
+        hint '[7] Connect this bridge to an existing EU Exit using a template'
     fi
     hint '[0] Finish now and register later'
     while :; do
         read -rp '  Select action [0] > ' choice || choice=0
         case $choice in
             ""|0|00) hint 'Installed. Run bash install.sh later to register.'; break ;;
-            4|04) register_node; break ;;
-            5|05) panel_call pair; break ;;
-            6|06) if [[ -n $SITE_DOMAIN ]]; then panel_call attach; break; fi ;;
+            5|05) register_node; break ;;
+            6|06) panel_call pair; break ;;
+            7|07) if [[ -n $SITE_DOMAIN ]]; then panel_call attach; break; fi ;;
         esac
         alert 'Choose one of the listed actions.'
     done

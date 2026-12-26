@@ -31,3 +31,16 @@ actual=$(rules allow_rule)
 grep -q '^allow from 192.0.2.10 to any port 2222 proto tcp comment POLARNET Panel API$' <<< "$actual"
 grep -q '^allow from 192.0.2.11 to any port 443 proto tcp comment POLARNET EU Exit$' <<< "$actual"
 echo 'System tests passed'
+(
+    source <(declare -f upgrade_system | sed '/EUID/d; /source \/etc\/os-release/d; /VERSION_ID/d; s|/run/reboot-required|/nonexistent-polarnet-test|')
+    apt-get(){ echo "$*"; }
+    ok(){ :; }
+    hint(){ :; }
+    ask(){ return 1; }
+    [[ -z $(upgrade_system) ]]
+    ask(){ return 0; }
+    actions=$(upgrade_system)
+    grep -q ' upgrade -y' <<< "$actions"
+    grep -q ' update$' <<< "$actions"
+    ! grep -q ' install ' <<< "$actions" || exit 1
+)

@@ -13,12 +13,27 @@ check_site(){
         listeners=$(ss -H -ltn "sport = :$port")
         [[ -z $listeners ]] || die "TCP $port is already used"
     done
-    local records local_ips
-    records=$(getent ahostsv4 "$SITE_DOMAIN" | awk '{print $1}' | sort -u) || die 'Check DNS A record'
-    local_ips=$(ip -4 -o addr show scope global | awk '{split($4,a,"/"); print a[1]}')
-    if [[ -z $records || $records == *$'\n'* ]] || ! grep -Fxq "$records" <<< "$local_ips"; then
-        die "Expected one A record matching a local global IPv4. DNS: $records. VPS: $local_ips"
-    fi
+    local records local_ips answer
+    while :; do
+        local_ips=$(ip -4 -o addr show scope global | awk '{split($4,a,"/"); print a[1]}')
+        [[ -n $local_ips ]] || die 'No global IPv4 found on this VPS'
+        records=$(getent ahostsv4 "$SITE_DOMAIN" | awk '{print $1}' | sort -u) || records=
+        if [[ -n $records && $records != *$'\n'* ]] && grep -Fxq "$records" <<< "$local_ips"; then
+            ok "DNS verified for $SITE_DOMAIN ($records)"
+            return 0
+        fi
+        alert "Point $SITE_DOMAIN to one IPv4 address on this VPS."
+        hint "DNS  ${records:-no IPv4 found}"
+        hint "VPS  $local_ips"
+        hint '[Enter] Check again   [1] Change domain   [0] Cancel'
+        read -rp '  Select action > ' answer || die 'Input ended during DNS check'
+        case $answer in
+            "") continue ;;
+            1|01) prompt domain 'Bridge domain'; SITE_DOMAIN=$REPLY ;;
+            0|00) hint 'Cancelled.'; exit 0 ;;
+            *) alert 'Press Enter, 1 or 0.' ;;
+        esac
+    done
 }
 site_preview(){
     hint "Self-steal / $SITE_DOMAIN / HTTP-01 on TCP 80"

@@ -382,7 +382,7 @@ def provision(api, attach=False, journal=None):
     if journal and journal.data:
         data = journal.data
         require(data["origin"] == [api.host, api.port] and data["attach"] == attach,
-                "Unfinished setup. Use the same Panel and menu " + ("6" if data["attach"] else "5"))
+                "Unfinished setup. Use the same Panel and menu " + ("7" if data["attach"] else "6"))
         plan = data["plan"]
         print("  Unfinished setup:", *(safe(n["address"]) for n in plan[1]))
         print("  Recorded writes:", *(safe(k) for k in data["done"]))

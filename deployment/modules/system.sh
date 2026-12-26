@@ -36,12 +36,26 @@ allocate_swap(){
     # GNU dd: excl is a conversion flag. Never truncate an existing path.
     (umask 077; dd if=/dev/zero of="$1" bs=1M count="$2" conv=excl,fsync status=none)
 }
+upgrade_system(){
+    [[ $EUID == 0 && -t 0 ]] || die 'Run as root in an interactive terminal'
+    source /etc/os-release
+    [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || die 'Requires Ubuntu 24.04'
+    hint 'Refresh package lists and upgrade installed packages.'
+    hint 'Services may restart. Reboot manually if requested.'
+    ask '  Upgrade Ubuntu packages?' || return 0
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Update::Error-Mode=any update
+    apt-get -o Dpkg::Options::=--force-confold upgrade -y
+    ok 'Ubuntu packages updated'
+    if [[ -e /run/reboot-required ]]; then
+        alert 'Reboot required. Reconnect before installing the node.'
+        exit 2
+    fi
+    hint 'For a new node, run bash install.sh and choose 2.'
+}
 prepare_system(){
     export DEBIAN_FRONTEND=noninteractive
     apt-get -o APT::Update::Error-Mode=any update
-    if [[ $upgrade == yes ]]; then
-        apt-get -o Dpkg::Options::=--force-confold upgrade -y
-    fi
     apt-get install -y python3 python3-cryptography ca-certificates curl wget nano jq gnupg unzip zip htop sudo \
         lsb-release kmod procps iproute2 util-linux
     if [[ -e /run/reboot-required ]]; then

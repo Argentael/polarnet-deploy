@@ -27,7 +27,7 @@ for action in --pair --attach; do
     grep -q 'Missing address' <<< "$output"
 done
 if command -v script >/dev/null && [[ $(uname) == Linux ]]; then
-    for option in 5 06; do
+    for option in 6 07; do
         output=$(printf '%s\ninvalid\n' "$option" | script -qec 'bash install.sh' /dev/null || :)
         grep -q 'MAIN MENU' <<< "$output"
         grep -q 'PANEL SETUP' <<< "$output"
@@ -38,11 +38,11 @@ help=$(bash install.sh --help </dev/null)
 grep -q -- '--dry-run' <<< "$help"
 POLARNET_VERSION=test
 source deployment/modules/ui.sh
-for entry in 1:--apply 2:--resume 3:--check 4:--register 5:--pair 6:--attach; do
+for entry in 1:--upgrade 2:--apply 3:--resume 4:--check 5:--register 6:--pair 7:--attach; do
     main_menu <<< "0${entry%:*}" >/dev/null
     [[ $choice == "${entry#*:}" ]]
 done
-main_menu <<< $'7\n6' >/dev/null 2>&1
+main_menu <<< $'8\n7' >/dev/null 2>&1
 [[ $choice == --attach ]]
 echo 'Menu tests passed'
 padded=$(printf '01\n\n\n192.0.2.10\nru02.example.com.\n\n\n\n' | bash install.sh)

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+source deployment/modules/input.sh
 source deployment/modules/caddy.sh
 source deployment/modules/remnanode.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 die(){ exit 1; }
+hint(){ :; }
+alert(){ :; }
+ok(){ :; }
 for bad in localhost 'a..org' '-a.org' 'a-.org' 'a.org:443' '127.0.0.1' 'a.org{}'; do
     if valid_domain "$bad"; then exit 1; fi
 done
@@ -15,7 +19,21 @@ ip(){ echo "1: eth0 inet ${address:-192.0.2.1}/24"; }
 ss(){ if [[ $* == *":${busy:-none}" ]]; then echo LISTEN; fi; }
 SITE_DOMAIN=ru.example.com VPN_PORT=443 NODE_PORT=2222
 check_site
-if (address=192.0.2.2 check_site); then exit 1; fi
+if (address=192.0.2.2 check_site </dev/null); then exit 1; fi
+(
+    getent(){ [[ $2 == corrected.example.com ]] || return 2; echo "192.0.2.1 STREAM example"; }
+    check_site <<< $'1\ninvalid\ncorrected.example.com'
+    [[ $SITE_DOMAIN == corrected.example.com && $VPN_PORT == 443 ]]
+)
+(
+    getent(){
+        if [[ ! -e tried ]]; then touch tried; echo "192.0.2.2 STREAM example"
+        else echo "192.0.2.1 STREAM example"; fi
+    }
+    check_site <<< ""
+    [[ -e tried && $SITE_DOMAIN == ru.example.com ]]
+)
+( address=192.0.2.2 check_site <<< 0; exit 1 )
 for busy in 80 9443; do
     if (check_site); then exit 1; fi
 done

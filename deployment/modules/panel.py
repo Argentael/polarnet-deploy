@@ -234,7 +234,7 @@ def enroll(api, site, port, ports):
     body["countryCode"] = country(address, site)
     if site:
         print("  Use a profile already configured for", site)
-        print("  To copy another bridge as a template, use menu 5 (new exit) or 6 (existing exit).")
+        print("  To copy another bridge as a template, use menu 6 (new exit) or 7 (existing exit).")
     while True:
         profile, = select(profiles, "existing profile", lambda p: p["name"])
         pid = str(UUID(profile["uuid"]))
@@ -248,13 +248,13 @@ def enroll(api, site, port, ports):
                 except Problem as exc:
                     print("  [!]", exc)
             if not compatible:
-                message = "No compatible RU profile inputs. Use menu 5 or 6 to copy a template."
+                message = "No compatible RU profile inputs. Use menu 6 or 7 to copy a template."
                 if not sys.stdin.isatty():
                     raise Problem(message)
                 print("  [!]", message)
                 if yes("Choose a different existing profile?"):
                     continue
-                raise Problem("Cancelled. Run bash install.sh and choose 5 or 6.")
+                raise Problem("Cancelled. Run bash install.sh and choose 6 or 7.")
             rows = compatible
         chosen = select(rows, "inbounds", lambda i:
                         f"{i['tag']} / TCP {i['port']} / squads {len(i['activeSquads'])}", True)
