@@ -45,14 +45,22 @@ class Journal:
 
     def write(self, api, route, body, patch=False):
         key = route + "/" + (str(body["port"]) if route == "hosts" else
-                             body["uuid"] if patch else body["name"])
+                             body["uuid"] if patch else body["username"] if route == "users" else body["name"])
         done = self.data["done"]
         if key in done or self.data.get("pending") == key:
-            rows = api.request(route)
+            if route == "users":
+                found = api.request("users/by-username/" + body["username"])
+                rows = [found] if found else []
+            else:
+                rows = api.request(route)
+            if route == "internal-squads":
+                rows = rows["internalSquads"]
             if route == "config-profiles":
                 rows = rows["configProfiles"]
             if route == "hosts":
                 matches = [r for r in rows if r["address"] == body["address"] and r["port"] == body["port"]]
+            elif route == "users":
+                matches = rows
             elif patch:
                 matches = [r for r in rows if r["uuid"] == body["uuid"]]
             else:
@@ -83,6 +91,13 @@ class Journal:
 
 
 def same_object(route, row, body):
+    if route == "users":
+        return (row["username"] == body["username"] and row["vlessUuid"] == body["vlessUuid"]
+                and row["status"] == "ACTIVE" and row["trafficLimitBytes"] == body["trafficLimitBytes"]
+                and row["expireAt"] == body["expireAt"]
+                and {i["uuid"] for i in row["activeInternalSquads"]} == set(body["activeInternalSquads"]))
+    if route == "internal-squads":
+        return row["name"] == body["name"] and {i["uuid"] for i in row["inbounds"]} == set(body["inbounds"])
     if route == "nodes":
         a, b = row["configProfile"], body["configProfile"]
         return (not row.get("isDisabled") and row["address"] == body["address"]
@@ -91,5 +106,6 @@ def same_object(route, row, body):
                 and {i["uuid"] for i in a["activeInbounds"]} == set(b["activeInbounds"]))
     if route == "hosts":
         return (all(row.get(k) == body[k] for k in ("address", "port", "remark", "sni", "nodes"))
+                and row.get("xrayJsonTemplateUuid") == body.get("xrayJsonTemplateUuid")
                 and all(row["inbound"].get(k) == v for k, v in body["inbound"].items()))
     return row["config"] == body["config"]

@@ -49,6 +49,8 @@ class Fake:
             if route == "nodes":
                 self.rows["nodes/" + uid] = dict(isConnected=True)
             return dict(uuid=uid)
+        if route == "subscription-templates":
+            return dict(templates=[])
         if route == "config-profiles":
             return dict(configProfiles=self.profiles)
         if route in ("hosts", "nodes"):
@@ -58,7 +60,7 @@ class Fake:
 
 class PairTest(unittest.TestCase):
     def flow(self, api, answer="y"):
-        answers = ["ru02.example.org", "", "", "", "1", "2", "", "", "", "", "", "", answer]
+        answers = ["ru02.example.org", "", "", "", "1", "2", "", "", "", "", "", "", "n", answer]
         with patch.object(pair, "resolve", side_effect=lambda d: panel.resolve(d)), patch("builtins.input", side_effect=answers + ["n"]), patch.object(
                 panel, "resolve", side_effect=lambda d: d[:2]), redirect_stdout(StringIO()):
             pair.provision(api)
@@ -119,7 +121,7 @@ class PairTest(unittest.TestCase):
         before = copy.deepcopy(api.profiles)
 
         def run():
-            answers = ["ru02.example.org", "", "1", "it01.example.org", "1", "", "", "", "", "", "y", "n"]
+            answers = ["ru02.example.org", "", "1", "it01.example.org", "1", "", "", "", "", "", "n", "y", "n"]
             with patch.object(pair, "resolve", side_effect=lambda d: panel.resolve(d)), patch("builtins.input", side_effect=answers + ["n"]), patch.object(
                     panel, "resolve", side_effect=lambda d: "192.0.2.1" if d.startswith("it") else "192.0.2.2"):
                 pair.provision(api, attach=True)
@@ -158,7 +160,7 @@ class PairTest(unittest.TestCase):
 
         api.request = request
         answers = ["ru02.example.org", "typo", "y", "x", "02", "IT", "", "01", "02",
-                   "bad", "2222", "", "", "", "", "y"]
+                   "bad", "2222", "", "", "", "", "n", "y"]
         with patch.object(pair, "resolve", side_effect=lambda d: panel.resolve(d)), patch(
                 "builtins.input", side_effect=answers), patch.object(panel, "resolve",
                 side_effect=lambda d: "192.0.2.2" if d.startswith("ru") else "192.0.2.3"):
@@ -237,23 +239,40 @@ class PairTest(unittest.TestCase):
     def test_unconfirmed_writes(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
-        for fail_at in range(1, 7):
+        for fail_at in range(1, 9):
             with self.subTest(fail_at=fail_at), TemporaryDirectory() as tmp:
                 api = Fake()
                 api.host, api.port = "example.org", 443
                 original = api.request
-                records = {"hosts": [], "nodes": []}
+                records = {"hosts": [], "nodes": [], "internal-squads": [], "users": []}
+                template_id = str(uuid4())
 
                 def request(route, payload=None):
+                    if route == "subscription-templates":
+                        return dict(templates=[dict(templateType="STASH"), dict(
+                            templateType="XRAY_JSON", uuid=template_id, name="Russia")])
+                    if route.startswith("users/by-username/"):
+                        return next(iter(records["users"]), None)
+                    if route == "internal-squads" and payload is None:
+                        return dict(internalSquads=records[route])
                     if payload is None and route in records:
                         return records[route]
-                    result = original(route, payload)
+                    if route in ("internal-squads", "users"):
+                        result = dict(uuid=str(uuid4()))
+                        api.writes.append((route, copy.deepcopy(payload)))
+                    else:
+                        result = original(route, payload)
                     if payload is not None:
                         if route in records:
                             row = copy.deepcopy(payload)
                             if route == "nodes":
                                 cfg = row["configProfile"]
                                 cfg["activeInbounds"] = [dict(uuid=u) for u in cfg["activeInbounds"]]
+                            if route == "users":
+                                row["status"] = "ACTIVE"
+                                row["activeInternalSquads"] = [dict(uuid=u) for u in row["activeInternalSquads"]]
+                            if route == "internal-squads":
+                                row["inbounds"] = [dict(uuid=u) for u in row["inbounds"]]
                             records[route].append(dict(row, **result))
                         if len(api.writes) == fail_at:
                             raise TimeoutError
@@ -261,7 +280,7 @@ class PairTest(unittest.TestCase):
 
                 api.request = request
                 path = Path(tmp) / "pending.json"
-                answers = ["ru02.example.org", "", "", "", "1", "2", "", "", "", "", "", "", "y"]
+                answers = ["ru02.example.org", "", "", "", "1", "2", "", "", "", "", "", "", "0", "", "y", "365", "y"]
                 with patch.object(pair, "resolve", side_effect=lambda d: d[:2]), patch.object(
                         panel, "resolve", side_effect=lambda d: d[:2]), redirect_stdout(StringIO()):
                     with pair.Journal(path) as journal, self.assertRaises(TimeoutError), patch(
@@ -271,8 +290,48 @@ class PairTest(unittest.TestCase):
                     with pair.Journal(path) as journal, patch(
                             "builtins.input", side_effect=["y", "443,8443", "443"]):
                         pair.provision(api, journal=journal)
-                self.assertEqual(len(api.writes), 6)
+                self.assertEqual(len(api.writes), 8)
                 self.assertFalse(path.exists())
+                self.assertNotIn("xrayJsonTemplateUuid", records["hosts"][0])
+                self.assertEqual(records["hosts"][1]["xrayJsonTemplateUuid"], template_id)
+                self.assertTrue(all("fingerprint" not in host for host in records["hosts"]))
+                user, = records["users"]
+                squad, = records["internal-squads"]
+                self.assertEqual(squad["inbounds"], records["nodes"][0]["configProfile"]["activeInbounds"])
+                self.assertEqual(user["activeInternalSquads"], [dict(uuid=squad["uuid"])])
+                link = api.writes[0][1]["config"]["outbounds"][1]
+                self.assertEqual(link["settings"]["id"], user["vlessUuid"])
+                self.assertEqual(user["username"], "bridge-ru-02")
+
+    def test_existing_exit_service(self):
+        node, profile, inbound_id = [str(uuid4()) for _ in range(3)]
+        row = dict(uuid=inbound_id, profileUuid=profile, tag="EU-IN-01")
+        api = Fake()
+        api.rows["nodes/" + node] = dict(isConnected=True, configProfile=dict(
+            activeConfigProfileUuid=profile, activeInbounds=[row]))
+        api.rows["config-profiles/" + profile + "/inbounds"] = dict(inbounds=[row])
+        ref = [profile, row["tag"], node]
+        self.assertEqual(pair.exit_inbound_id(api, ref), inbound_id)
+        api.rows["nodes/" + node]["isConnected"] = False
+        with self.assertRaises(pair.Problem):
+            pair.exit_inbound_id(api, ref)
+
+    def test_service_collision(self):
+        api = Fake()
+        api.rows["internal-squads"] = dict(internalSquads=[dict(name="SVC-RU-02")])
+        with patch("builtins.input", return_value="y"), self.assertRaises(pair.Problem):
+            pair.service_plan(api, "02", {}, None)
+        self.assertFalse(api.writes)
+
+    def test_template_override(self):
+        api = Fake()
+        templates = [dict(name=n, uuid=str(uuid4()), templateType="XRAY_JSON") for n in ("A","Russia")]
+        hosts = [dict(remark=n) for n in ("Milan", "Moscow")]
+        with patch.object(api, "request", return_value=dict(templates=templates)), patch(
+                "builtins.input", side_effect=["9", "01", "0"]):
+            pair.choose_templates(api, hosts)
+        self.assertEqual(hosts[0]["xrayJsonTemplateUuid"], templates[0]["uuid"])
+        self.assertNotIn("xrayJsonTemplateUuid", hosts[1])
 
 
 if __name__ == "__main__":

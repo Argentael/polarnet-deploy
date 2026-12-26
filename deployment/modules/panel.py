@@ -73,7 +73,7 @@ class Panel:
 
     def request(self, route, payload=None, *, patch=False):
         require(not patch or (route == "nodes" and payload and payload.get("uuid")), "Unexpected update")
-        require(payload is None or route in {"nodes", "hosts", "config-profiles"}, "Unexpected write")
+        require(payload is None or route in {"nodes", "hosts", "config-profiles", "users", "internal-squads"}, "Unexpected write")
         if payload is not None:
             self.started_write = True
         connection = http.client.HTTPSConnection(self.host, self.port, timeout=12,
@@ -84,6 +84,8 @@ class Panel:
             body = json.dumps(payload).encode() if payload is not None else None
             connection.request("PATCH" if patch else "POST" if body else "GET", "/api/" + route, body, headers)
             reply = connection.getresponse()
+            if reply.status == 404 and payload is None and route.startswith("users/by-username/"):
+                return None
             if reply.status in (401, 403) and not self.started_write and sys.stdin.isatty():
                 sys.exit(77)
             require(reply.status in (200, 201),

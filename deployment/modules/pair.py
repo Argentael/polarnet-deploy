@@ -14,7 +14,8 @@ import secrets
 import sys
 import time
 from base64 import urlsafe_b64encode
-from uuid import UUID
+from uuid import UUID, uuid4
+from datetime import datetime, timedelta, timezone
 
 if __package__:
     from .panel import Problem, domain_input, field, number, require, resolve, safe, select, yes
@@ -219,6 +220,64 @@ def host_fields(code, endpoints, ru):
     return hosts
 
 
+def choose_templates(api, hosts):
+    items = [t for t in api.request("subscription-templates")["templates"]
+             if t["templateType"] == "XRAY_JSON"]
+    print("  CLIENT / Xray JSON templates")
+    print("  [00] Panel default (no override)")
+    for i, t in enumerate(items, 1):
+        print(f"  [{i:02}] {safe(t['name'])}")
+    for host, role in zip(hosts, ("TRANSIT", "LOCAL")):
+        matches = [i for i, t in enumerate(items, 1) if t["name"].casefold() == "russia"]
+        default = matches[0] if role == "LOCAL" and len(matches) == 1 else 0
+        n = number(f"{role} / {safe(host['remark'])} template", str(default), 0, len(items)) if items else 0
+        if n:
+            host["xrayJsonTemplateUuid"] = str(UUID(items[n-1]["uuid"]))
+    return {t["uuid"]: safe(t["name"]) for t in items}
+
+
+def service_plan(api, num, bridge, existing):
+    username = "bridge-ru-" + num
+    squad = "SVC-RU-" + num
+    print(f"  Optional: create {username} and a NEW squad {squad} for the exit inbound only.")
+    print("  No keeps the service UUID from the RU template. Existing squads stay unchanged.")
+    if not yes("Create this service user and dedicated squad?"):
+        return None
+    require(not any(row["name"].casefold() == squad.casefold()
+                    for row in api.request("internal-squads")["internalSquads"]),
+            "Service squad already exists. Check Panel or choose another number.")
+    require(api.request("users/by-username/" + username) is None,
+            "Service username already exists. Check Panel or choose another number.")
+    days = number("Service account lifetime in days", "365", 1, 3650)
+    expiry = datetime.now(timezone.utc) + timedelta(days=days)
+    user = dict(username=username, vlessUuid=str(uuid4()), trafficLimitBytes=0,
+                expireAt=expiry.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+    link = next(o for o in bridge["outbounds"] if o["protocol"] == "vless")
+    link["settings"]["id"] = user["vlessUuid"]
+    return dict(user=user, squad=squad, existing=existing)
+
+
+def review_service(service):
+    if service:
+        print("  NEW service user", service["user"]["username"], "/ unlimited traffic / expires",
+              service["user"]["expireAt"], "/ new exit-only squad", service["squad"])
+    else:
+        print("  Reusing service UUID from RU template. Assign exit access manually.")
+
+
+def exit_inbound_id(api, reference):
+    pid, tag, node_id = reference
+    node = api.request("nodes/" + node_id)
+    active = node["configProfile"]
+    require(node["isConnected"] and not node.get("isDisabled") and active["activeConfigProfileUuid"] == pid,
+            "Existing exit changed or offline")
+    rows = api.request(f"config-profiles/{pid}/inbounds")["inbounds"]
+    require(len(rows) == 1 and rows[0]["profileUuid"] == pid and rows[0]["tag"] == tag
+            and any(i["uuid"] == rows[0]["uuid"] for i in active["activeInbounds"]),
+            "Check the selected EU inbound")
+    return str(UUID(rows[0]["uuid"]))
+
+
 def prepare(api, attach):
     ru, ip = domain_input("Bridge domain (ru02.example.com)")
     ips = [ip]
@@ -300,26 +359,32 @@ def prepare(api, attach):
             port = number(country + " API port", "2222", 1, 65535)
             nodes.append(dict(name=f"{country}-{num}", address=address, port=port, countryCode=country))
     hosts = host_fields(code, endpoints, ru)
+    labels = choose_templates(api, hosts)
+    existing = [exit_tpl["uuid"], e["inbounds"][0]["tag"], selected.get("uuid")] if attach else None
+    service = service_plan(api, num, b, existing)
+    if service and existing:
+        service["inbound"] = exit_inbound_id(api, existing)
     for node, profile, ip in zip(nodes, profiles, ips):
         print(" ", safe(node["name"]), node["address"], ip, "API", node["port"], "/", profile["name"])
         for entry in profile["config"]["inbounds"]:
             print("    ", entry["tag"], "TCP", entry["port"])
     for host in hosts:
-        print("  Host", safe(host["remark"]), host["address"], host["port"])
+        print("  Host", safe(host["remark"]), host["address"], host["port"], "/",
+              labels.get(host.get("xrayJsonTemplateUuid"), "Panel default"))
     print("  Recovery temporarily stores generated profiles and keys in a private local file (0600).")
-    print("  Fresh REALITY keys. Reusing bridge service UUID and exit TLS target.")
-    print("  Verify DNS, API access, VPN ports and exit firewall. Squads remain unchanged.")
+    review_service(service)
+    print("  Verify DNS, API access, VPN ports and exit firewall. Existing squads remain unchanged.")
     if attach:
         print("  Existing exit unchanged:", safe(selected["name"]), eu, exit_ip)
         print("  Allow", ips[0], "on exit TCP", e["inbounds"][0]["port"], "before testing.")
-    count = len(nodes) * 2 + 2 - int(bool(reuse))
+    count = len(nodes) * 2 + 2 - int(bool(reuse)) + (2 if service else 0)
     action = f" and reconfigure {safe(reuse['name'])}" if reuse else ""
     validate_ports(nodes, endpoints, e["inbounds"][0]["port"])
     if not yes(f"Create {count} new objects{action}?"):
         raise Problem("Cancelled before writing")
     require(resolve(ru) == ips[0] and resolve(eu) == exit_ip, "DNS changed")
     check_free(api, nodes, profiles, ips, reuse)
-    return profiles, nodes, hosts, endpoints, reuse, {ru: ips[0], eu: exit_ip}, e["inbounds"][0]["port"]
+    return profiles, nodes, hosts, endpoints, reuse, {ru: ips[0], eu: exit_ip}, e["inbounds"][0]["port"], service
 
 
 def validate_ports(nodes, endpoints, exit_port):
@@ -386,6 +451,7 @@ def provision(api, attach=False, journal=None):
         plan = data["plan"]
         print("  Unfinished setup:", *(safe(n["address"]) for n in plan[1]))
         print("  Recorded writes:", *(safe(k) for k in data["done"]))
+        review_service(plan[7] if len(plan) > 7 else None)
         if plan[4]:
             print("  Includes replacement of RU profile:", safe(plan[4]["name"]))
         require(yes("Verify saved objects and continue this setup?"), "Recovery paused")
@@ -400,7 +466,13 @@ def provision(api, attach=False, journal=None):
                 print("  [!]", exc)
                 if not yes("Start setup again without writing?"):
                     raise Problem("Cancelled before writing") from None
-    profiles, nodes, hosts, endpoints, reuse, dns, exit_port = copy.deepcopy(plan)
+    profiles, nodes, hosts, endpoints, reuse, dns, exit_port = copy.deepcopy(plan[:7])
+    service = copy.deepcopy(plan[7]) if len(plan) > 7 else None
+    if service:
+        require(any(o.get("tag") == "EXIT" and o["settings"]["id"] == service["user"]["vlessUuid"]
+                    for o in profiles[0]["config"]["outbounds"]), "Service UUID mismatch")
+        require(datetime.fromisoformat(service["user"]["expireAt"].replace("Z", "+00:00")) > datetime.now(timezone.utc),
+                "Service plan expired. Inspect Panel first.")
     if journal:
         confirm_firewall(nodes, endpoints, exit_port, dns)
         require(all(resolve(d) == ip for d, ip in dns.items()), "DNS changed. Inspect Panel.")
@@ -433,6 +505,23 @@ def provision(api, attach=False, journal=None):
         if node is nodes[0]:
             for host, (tag, _) in zip(hosts, endpoints):
                 host["inbound"] = dict(configProfileUuid=pid, configProfileInboundUuid=ids[tag])
+    if service:
+        if service["existing"]:
+            inbound_id = exit_inbound_id(api, service["existing"])
+            require(inbound_id == service["inbound"], "Existing EU inbound changed")
+        else:
+            inbound_id, = nodes[1]["configProfile"]["activeInbounds"]
+        squad = dict(name=service["squad"], inbounds=[inbound_id])
+        squad_id = write("internal-squads", squad)
+        assigned = api.request("internal-squads")["internalSquads"]
+        require(any(row["uuid"] == squad_id and same_object("internal-squads", row, squad) for row in assigned),
+                "Verify the dedicated squad before creating a user")
+        user = dict(service["user"], activeInternalSquads=[squad_id])
+        user_id = write("users", user)
+        actual = api.request("users/by-username/" + user["username"])
+        require(actual and actual["uuid"] == user_id and same_object("users", actual, user),
+                "Verify service user and exit access in Panel before continuing")
+        print("  Service user verified:", user["username"])
     created = []
     for node in reversed(nodes):
         if node is nodes[0] and reuse:
@@ -462,7 +551,7 @@ def provision(api, attach=False, journal=None):
     for _ in range(15):
         pending = [n["name"] for n in created if not api.request("nodes/" + n["uuid"])["isConnected"]]
         if not pending:
-            print("  New nodes Online. Assign access manually before testing traffic.")
+            print("  Nodes Online. Assign customer access manually and test both routes.")
             return
         time.sleep(3)
     raise Problem("Objects created. Online not confirmed for " + ", ".join(pending))
