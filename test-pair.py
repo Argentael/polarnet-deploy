@@ -258,7 +258,7 @@ class PairTest(unittest.TestCase):
                     if payload is None and route in records:
                         return records[route]
                     if route in ("internal-squads", "users"):
-                        result = dict(uuid=str(uuid4()))
+                        result = dict(id=73) if route == "users" else dict(uuid=str(uuid4()))
                         api.writes.append((route, copy.deepcopy(payload)))
                     else:
                         result = original(route, payload)
@@ -331,7 +331,11 @@ class PairTest(unittest.TestCase):
                 return dict(internalSquads=[records[route]] if route in records else [])
             if route in ("internal-squads", "users"):
                 api.writes.append((route, payload))
-                records[route] = dict(payload, uuid=str(uuid4()), status="ACTIVE")
+                if route == "users":
+                    records[route] = dict(payload, id=73, status="ACTIVE", activeInternalSquads=[
+                        dict(uuid=u, name="SVC-RU-02") for u in payload["activeInternalSquads"]])
+                else:
+                    records[route] = dict(payload, uuid=str(uuid4()))
                 return records[route]
             if route == "config-profiles" and payload:
                 original(route, payload)
@@ -358,6 +362,36 @@ class PairTest(unittest.TestCase):
         self.assertNotIn("xrayJsonTemplateUuid", api.writes[-2][1])
         self.assertEqual(api.writes[-1][1]["xrayJsonTemplateUuid"], template)
         self.assertEqual(records["internal-squads"]["inbounds"], [row["uuid"]])
+
+    def test_resume_079_pending_numeric_user(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import Mock
+        body = dict(username="bridge-ru-03", vlessUuid=str(uuid4()), trafficLimitBytes=0,
+                    expireAt="2030-01-01T00:00:00.000Z", activeInternalSquads=[str(uuid4())])
+        row = dict(body, id=42, status="ACTIVE", activeInternalSquads=[
+            dict(uuid=body["activeInternalSquads"][0], name="SVC-RU-03")])
+        key = "users/bridge-ru-03"
+        api = Mock()
+        api.request.return_value = row
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pending.json"
+            with pair.Journal(path) as journal:
+                journal.data = dict(done={}, pending=key)
+                journal.save()
+            with pair.Journal(path) as journal:
+                self.assertEqual(journal.write(api, "users", body), 42)
+                api.request.assert_called_once_with("users/by-username/bridge-ru-03")
+            with pair.Journal(path) as journal:
+                self.assertNotIn("pending", journal.data)
+                self.assertEqual(journal.data["done"][key], 42)
+                row["id"] = 43
+                with self.assertRaises(pair.Problem):
+                    journal.write(api, "users", body)
+                row.update(id=42, vlessUuid=str(uuid4()))
+                with self.assertRaises(pair.Problem):
+                    journal.write(api, "users", body)
+        self.assertTrue(all(len(call.args) == 1 for call in api.request.call_args_list))
 
     def test_existing_exit_service(self):
         node, profile, inbound_id = [str(uuid4()) for _ in range(3)]

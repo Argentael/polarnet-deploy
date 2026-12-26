@@ -6,9 +6,9 @@ import os
 from pathlib import Path
 
 if __package__:
-    from .recovery import Journal, same_object
+    from .recovery import Journal, same_object, object_id
 else:
-    from recovery import Journal, same_object
+    from recovery import Journal, same_object, object_id
 import re
 import secrets
 import sys
@@ -531,7 +531,7 @@ def provision(api, attach=False, journal=None):
     def write(route, body, patch=False):
         if journal:
             return journal.write(api, route, body, patch)
-        return str(UUID(api.request(route, body, **({"patch": True} if patch else {}))["uuid"]))
+        return object_id(route, api.request(route, body, **({"patch": True} if patch else {})))
 
     for profile, node in zip(profiles, nodes):
         print("  Checking or creating profile", profile["name"], flush=True)
@@ -570,7 +570,7 @@ def provision(api, attach=False, journal=None):
         print("  Checking or creating user", user["username"], flush=True)
         user_id = write("users", user)
         actual = api.request("users/by-username/" + user["username"])
-        require(actual and actual["uuid"] == user_id and same_object("users", actual, user),
+        require(actual and object_id("users", actual) == user_id and same_object("users", actual, user),
                 "Verify service user and exit access in Panel before continuing")
         print("  Service user verified:", user["username"])
     created = []

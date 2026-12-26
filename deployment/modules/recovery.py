@@ -12,6 +12,17 @@ else:
     from panel import require, safe, yes
 
 
+def object_id(route, row):
+    require(isinstance(row, dict), "Unexpected response for " + safe(route) + ". Keep pending.json.")
+    # Remnawave 3.4 users have a numeric id. vlessUuid is a credential.
+    if route == "users" and "id" in row:
+        require(type(row["id"]) is int and row["id"] > 0, "Invalid Panel user ID. Keep pending.json.")
+        return row["id"]
+    require(isinstance(row.get("uuid"), str) and row["uuid"],
+            "Missing object ID for " + safe(route) + ". Keep pending.json and check Panel.")
+    return str(UUID(row["uuid"]))
+
+
 class Journal:
     def __init__(self, path):
         self.path = Path(path)
@@ -68,7 +79,7 @@ class Journal:
                            (route == "nodes" and r["address"] == body["address"])]
             require(len(matches) <= 1, "Ambiguous recovery target. Inspect Panel.")
             if matches and same_object(route, matches[0], body):
-                uid = str(UUID(matches[0]["uuid"]))
+                uid = object_id(route, matches[0])
                 require(done.get(key, uid) == uid, "Object replaced. Inspect Panel.")
                 done[key] = uid
                 if self.data.get("pending") == key:
@@ -88,9 +99,7 @@ class Journal:
             matches = [r for r in rows if r["name"] == body["name"] and same_object(route, r, body)]
             require(len(matches) == 1, "Profile creation unconfirmed. Keep pending.json and check Panel.")
             response = matches[0]
-        require(isinstance(response, dict) and response.get("uuid"),
-                "No UUID returned for " + safe(route) + ". Keep pending.json and check Panel.")
-        uid = str(UUID(response["uuid"]))
+        uid = object_id(route, response)
         require(not patch or uid == body["uuid"], "Unexpected node ID")
         done[key] = uid
         self.data.pop("pending")
